@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.11.3';
+const APP_VERSION = '1.11.4';
 
 /* ───────── 저장(IndexedDB 키-값) ───────── */
 const KV = (() => {
@@ -183,7 +183,7 @@ setInterval(async () => {
     const t = m[el.dataset.lp + '-USDT-SWAP']; if (!t || !+t.last) return;
     const last = +t.last, chg = +t.open24h ? (last / +t.open24h - 1) * 100 : 0, k = el.dataset.k;
     if (k !== 'p') el.className = chg > 0 ? 'up' : chg < 0 ? 'down' : '';
-    el.textContent = k === 'p' ? fmt(last) : k === 'c' ? pct(chg) + (el.dataset.sfx || '') : `${fmt(last)} ${pct(chg)}`;
+    el.textContent = k === 'p' ? fmt(last) : k === 'c' ? (el.dataset.pre || '') + pct(chg) + (el.dataset.sfx || '') : `${fmt(last)} ${pct(chg)}`;
   });
 }, 15e3);
 $('#backBtn').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/')));

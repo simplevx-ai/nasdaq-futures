@@ -52,8 +52,8 @@ async function viewNq(live = takeView()) {
   const day = (sym) => { const cs = sym === 'QQQ' ? D.qd : null; return cs; };
   const px = (sym, cs4) => {
     const t = D.tick[sym], f = D.fund[sym], c24 = t ? ((t.last / t.open24) - 1) * 100 : null;
-    return `<div class="stat"><div class="muted" style="font-size:12px">${sym}</div><b>${t ? n2(t.last) : '-'}</b>
-      <div class="${c24 > 0 ? 'up' : c24 < 0 ? 'down' : ''}" style="font-size:13px">24시간 ${pct(c24)}</div>
+    return `<div class="stat"><div class="muted" style="font-size:12px">${sym}</div><b data-lp="${sym}" data-k="p">${t ? n2(t.last) : '-'}</b>
+      <div data-lp="${sym}" data-k="c" data-pre="24시간 " class="${c24 > 0 ? 'up' : c24 < 0 ? 'down' : ''}" style="font-size:13px">24시간 ${pct(c24)}</div>
       <div class="muted" style="font-size:11px">5일 ${pct(chg(cs4, 30))} · 20일 ${pct(chg(cs4, 120))}<br>펀딩 ${f ? (f.rate * 100).toFixed(4) + '%' : '-'}</div></div>`;
   };
   const q1 = D.tick.QQQ ? (D.tick.QQQ.last / D.tick.QQQ.open24 - 1) * 100 : null, t1 = D.tick.TQQQ ? (D.tick.TQQQ.last / D.tick.TQQQ.open24 - 1) * 100 : null, s1 = D.tick.SQQQ ? (D.tick.SQQQ.last / D.tick.SQQQ.open24 - 1) * 100 : null;
@@ -62,7 +62,7 @@ async function viewNq(live = takeView()) {
   // 2) 지금 신호
   const want = ev.want, nw = want ? ev.now[want] : null, open = ev.open;
   const openRows = Object.values(open).map((o) => { const last = D.tick[o.sym] ? D.tick[o.sym].last : null, pnl = last ? ((last / o.entry) - 1) * 100 : null; return `<div class="zone in"><div class="row spread"><b>${o.sym} 가상 보유 중 <span class="muted" style="font-size:12px">(${nqTime(o.entryT)} 진입)</span></b><span class="${pnl > 0 ? 'up' : 'down'}">${pct(pnl)}</span></div>
-      <div class="grid2" style="font-size:13px;margin-top:6px"><div>진입가 <b>${n2(o.entry)}</b></div><div>현재가 <b>${n2(last)}</b></div><div style="color:var(--blue)">손절가 <b>${n2(o.stop)}</b> (${pct(-o.riskPct)})</div><div style="color:var(--red)">목표가 <b>${n2(o.target)}</b> (${pct(o.targetPct)})</div><div class="muted">1R(위험만큼 이익) ${n2(o.r1)}</div><div class="muted">ATR ${n2(o.atr)}</div></div></div>`; }).join('');
+      <div class="grid2" style="font-size:13px;margin-top:6px"><div>진입가 <b>${n2(o.entry)}</b></div><div>현재가 <b data-lp="${o.sym}" data-k="p">${n2(last)}</b></div><div style="color:var(--blue)">손절가 <b>${n2(o.stop)}</b> (${pct(-o.riskPct)})</div><div style="color:var(--red)">목표가 <b>${n2(o.target)}</b> (${pct(o.targetPct)})</div><div class="muted">1R(위험만큼 이익) ${n2(o.r1)}</div><div class="muted">ATR ${n2(o.atr)}</div></div></div>`; }).join('');
   const sigCard = `<div class="card"><h2>지금 규칙 신호 <span class="muted">(마지막으로 끝난 4시간봉)</span></h2>
     ${ev.signal ? `<div class="okbox" style="border-color:var(--red);color:var(--red)">🔔 ${ev.signal} 매수 신호 — ${nqTime(nw.t)} 봉 마감 기준</div>` : `<div class="muted" style="font-size:14px">${want ? `${want} 진입 조건을 아직 다 채우지 못했습니다 → 관망` : '횡보장이라 새 진입 신호를 내지 않습니다 → 관망'}</div>`}
     ${want && nw ? `<ul class="checks">${nw.checks.map((c) => `<li>${c.ok ? '✅' : '⬜'} ${esc(c.name)}${c.val != null ? ` <span class="muted">(${n2(c.val)})</span>` : ''}</li>`).join('')}</ul>
