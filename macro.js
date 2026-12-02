@@ -24,7 +24,7 @@ function mkRow(x, valTxt) {
 function mkMood(L) { let s = 0, n = 0; L.forEach((x) => { if (x.error) return; const lv = mkRead(x)[0]; s += lv === 'good' ? 1 : lv === 'warn' ? -1 : lv === 'bad' ? -2 : 0; n++; }); return { s, n, t: s >= 2 ? ['🟢', '위험자산에 우호적인 편'] : s <= -3 ? ['🔴', '조심할 신호가 많음'] : s <= -1 ? ['🟠', '주의 신호가 좀 있음'] : ['🟡', '뚜렷한 방향 없음'] }; }
 async function mkMacro() {
   const hit = await KV.get('mkMacro', null);
-  if (hit && Date.now() - hit.at < 5 * 60e3) return hit.data;
+  if (hit && Date.now() - hit.at < 60e3) return hit.data; // 네이버 지표는 1분마다(스크립트 한도 아끼기)
   const d = await relay('naver', { kind: 'macro' });
   if (!d.macro) throw new Error('알림 스크립트를 v17 이상으로 바꿔야 시장 지표가 나옵니다');
   KV.set('mkMacro', { at: Date.now(), data: d.macro }).catch(() => {});
@@ -40,12 +40,15 @@ async function mkPerps() {
 async function macroCard(host, opt) {
   if (!host) return;
   opt = Object.assign({ groups: ['perp', 'us', 'fx', 'kr'], title: '🌍 시장 전체' }, opt || {});
-  host.innerHTML = `<div class="card"><h2>${opt.title}</h2><div class="muted">시장 지표 받는 중…</div></div>`;
+  if (!host._mkT) { // 실시간: 화면에 있는 동안 30초마다 다시 그림(카드가 화면에서 빠지면 멈춤)
+    host.innerHTML = `<div class="card"><h2>${opt.title}</h2><div class="muted">시장 지표 받는 중…</div></div>`;
+    host._mkT = setInterval(() => { if (!host.isConnected) return clearInterval(host._mkT); if (document.visibilityState === 'visible') macroCard(host, opt).catch(() => {}); }, 30e3);
+  }
   const perpP = opt.groups.includes('perp') ? mkPerps().catch(() => null) : Promise.resolve(null);
   let M = null, err = '';
   if (await relayOn()) { try { M = await mkMacro(); } catch (e) { err = e.message; } } else err = '설정에서 알림 스크립트를 연결하면 금리·달러·유가·VIX·코스피 수급이 나옵니다';
   const P = await perpP;
-  let CGd = null; if (opt.groups.includes('coin')) { try { const h = await KV.get('mkCg', null); if (h && Date.now() - h.at < 10 * 60e3) CGd = h.data; else { const j = await fetch('https://api.coingecko.com/api/v3/global').then((x) => x.json()); CGd = { cap: j.data.total_market_cap.usd, chg: j.data.market_cap_change_percentage_24h_usd, btc: j.data.market_cap_percentage.btc, eth: j.data.market_cap_percentage.eth }; KV.set('mkCg', { at: Date.now(), data: CGd }).catch(() => {}); } } catch { CGd = null; } }
+  let CGd = null; if (opt.groups.includes('coin')) { try { const h = await KV.get('mkCg', null); if (h && Date.now() - h.at < 2 * 60e3) CGd = h.data; else { const j = await fetch('https://api.coingecko.com/api/v3/global').then((x) => x.json()); CGd = { cap: j.data.total_market_cap.usd, chg: j.data.market_cap_change_percentage_24h_usd, btc: j.data.market_cap_percentage.btc, eth: j.data.market_cap_percentage.eth }; KV.set('mkCg', { at: Date.now(), data: CGd }).catch(() => {}); } } catch { CGd = null; } }
   if (!host.isConnected) return;
   const by = {}; (M ? M.items : []).forEach((x) => { by[x.key] = x; });
   const pick = (keys) => keys.map((k) => by[k]).filter(Boolean);

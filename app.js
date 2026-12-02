@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.11.2';
+const APP_VERSION = '1.11.3';
 
 /* ───────── 저장(IndexedDB 키-값) ───────── */
 const KV = (() => {
@@ -173,6 +173,19 @@ async function render() {
   location.hash = '#/';
 }
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+// 실시간: 화면에 보이는 가격 칸(data-lp)만 15초마다 OKX 한 번 요청으로 새로 바꿈(OKX에 없는 종목은 그대로)
+setInterval(async () => {
+  const els = [...document.querySelectorAll('[data-lp]')];
+  if (!els.length || document.visibilityState !== 'visible') return;
+  let L; try { L = await okxGet('/market/tickers?instType=SWAP'); } catch { return; }
+  const m = {}; L.forEach((t) => { m[t.instId] = t; });
+  els.forEach((el) => {
+    const t = m[el.dataset.lp + '-USDT-SWAP']; if (!t || !+t.last) return;
+    const last = +t.last, chg = +t.open24h ? (last / +t.open24h - 1) * 100 : 0, k = el.dataset.k;
+    if (k !== 'p') el.className = chg > 0 ? 'up' : chg < 0 ? 'down' : '';
+    el.textContent = k === 'p' ? fmt(last) : k === 'c' ? pct(chg) + (el.dataset.sfx || '') : `${fmt(last)} ${pct(chg)}`;
+  });
+}, 15e3);
 $('#backBtn').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/')));
 const DISC = '📘 정해진 조건으로 계산한 공부용 정보입니다. 매수·매도 추천이 아니며 <b>자동 주문은 하지 않습니다</b>. 3배 레버리지 상품을 선물로 거래하면 손실이 원금보다 커질 수 있습니다.';
 const scChip = (label, s) => `<span class="scchip s${Math.min(s, 4)}">${label} ${s}/5 ${SCAN.strength(s)}</span>`;
@@ -265,7 +278,7 @@ function scanRow(x, i, sort) {
   const warn = [d && d.atrJump >= 1.5 ? `⚠️ 변동성 확대(ATR ${d.atrJump.toFixed(1)}배)` : '', a.volRatio >= 2 ? `📢 거래량 ${a.volRatio.toFixed(1)}배(${a.price >= a.open ? '양봉' : '음봉'})` : ''].filter(Boolean).join(' · ');
   const ck = (L) => `<ul class="checks">${L.map((c) => `<li>${c.ok ? '✅' : '⬜'} ${esc(c.name)}</li>`).join('')}</ul>`;
   return `<details class="scrow"><summary>
-      <div class="row spread"><span><b>${i + 1}. ${x.s}</b> <span class="muted" style="font-size:12px">${esc(m.name)}</span>${m.lev < 0 ? ' <span class="levtag inv">인버스</span>' : ''}</span><span class="${px.chg > 0 ? 'up' : px.chg < 0 ? 'down' : ''}" style="font-size:13px">${fmt(px.last)} ${pct(px.chg)}</span></div>
+      <div class="row spread"><span><b>${i + 1}. ${x.s}</b> <span class="muted" style="font-size:12px">${esc(m.name)}</span>${m.lev < 0 ? ' <span class="levtag inv">인버스</span>' : ''}</span><span data-lp="${x.s}" class="${px.chg > 0 ? 'up' : px.chg < 0 ? 'down' : ''}" style="font-size:13px">${fmt(px.last)} ${pct(px.chg)}</span></div>
       <div class="row wrap" style="gap:4px;margin-top:4px">${scChip('🔼반등', a.upScore)}${scChip('🔽하락전환', a.dnScore)}<span class="scchip">거래량 ${a.volRatio != null ? a.volRatio.toFixed(1) + '배' : '-'}</span><span class="scchip">${SCAN.volClass(d && d.atrPct)} ${d && d.atrPct ? d.atrPct.toFixed(1) + '%' : ''}</span>${d ? `<span class="scchip ${d.trend === 'up' ? 'tup' : d.trend === 'down' ? 'tdn' : ''}">일봉 ${d.trend === 'up' ? '상승' : d.trend === 'down' ? '하락' : '횡보'}</span>` : ''}</div>
       ${warn ? `<div style="font-size:12px;margin-top:3px;color:#B26B00">${warn}</div>` : ''}
       ${calmTag}${badge ? `<div style="margin-top:4px">${badge}</div>` : ''}
@@ -328,7 +341,7 @@ async function viewChart(sym) {
   paCard($('#xpa'), { app: 'nf', kind: 'okx', sym, name: (STOCK_KO[sym] ? STOCK_KO[sym] + ' ' : '') + sym, last: px.last }).catch(() => {});
   mtfCard($('#xmtf'), [['15m', '15분'], ['1H', '1시간'], ['4H', '4시간'], ['1D', '일봉']], async (k) => (await candles(sym, k, T)).cs).catch(() => {});
   liqMapCard($('#xliq'), sym).catch(() => {}); whaleCard($('#xwh'), sym).catch(() => {});
-  $('#sum').innerHTML = `<div class="card"><div class="row spread"><b style="font-size:18px">${sym} ${fmt(px.last)}</b><span class="${px.chg > 0 ? 'up' : 'down'}">${pct(px.chg)} (24시간)</span></div>
+  $('#sum').innerHTML = `<div class="card"><div class="row spread"><b style="font-size:18px">${sym} <span data-lp="${sym}" data-k="p">${fmt(px.last)}</span></b><span data-lp="${sym}" data-k="c" data-sfx=" (24시간)" class="${px.chg > 0 ? 'up' : 'down'}">${pct(px.chg)} (24시간)</span></div>
       <div class="row wrap" style="gap:4px;margin-top:6px">${scChip('🔼반등', a.upScore)}${scChip('🔽하락전환', a.dnScore)}<span class="scchip">RSI ${a.rsi.toFixed(1)}</span><span class="scchip">ATR ${a.atrPct.toFixed(2)}%</span><span class="scchip">거래량 ${a.volRatio ? a.volRatio.toFixed(1) : '-'}배</span></div>
       ${calmWhy(T.t[sym]) ? `<div class="warnlist" style="font-size:12px">⚠️ 안정 기준 밖 종목: ${esc(calmWhy(T.t[sym]))}. 갑자기 크게 움직이거나 원하는 가격에 사고팔기 어려울 수 있습니다.</div>` : ''}<div class="muted" style="font-size:12px;margin-top:6px">${esc(SCAN.META[sym].name)} · ${EXN[A.src]} ${TF[prefs.tf].label} ${cs.length}개</div></div>
     <div class="card"><h2>🧱 매물대 <span class="muted">(최근 ${Math.min(200, cs.length)}봉 거래량 분포)</span></h2>
@@ -479,7 +492,7 @@ async function viewFut() {
     const rd = oiRead(o.px.chg, oiSrc[1]), fHot = [k.funding, b.funding, y.funding].some((f) => f != null && Math.abs(f) >= 0.0003);
     const lsMax = [b.ls, y.ls].filter((v) => v != null), lsWarn = lsMax.some((v) => v >= 2.5 || v <= 0.6);
     const lsv = (q) => (q.ls != null ? `${q.ls.toFixed(2)} (롱 ${q.longPct.toFixed(0)}%)` : '-');
-    return `<div class="card"><div class="row spread"><b style="font-size:16px">${o.s} <span class="muted" style="font-size:12px">${esc(SCAN.META[o.s].name)}</span></b><span class="${o.px.chg > 0 ? 'up' : 'down'}">${fmt(o.px.last)} ${pct(o.px.chg)}</span></div>
+    return `<div class="card"><div class="row spread"><b style="font-size:16px">${o.s} <span class="muted" style="font-size:12px">${esc(SCAN.META[o.s].name)}</span></b><span data-lp="${o.s}" class="${o.px.chg > 0 ? 'up' : 'down'}">${fmt(o.px.last)} ${pct(o.px.chg)}</span></div>
       <div style="font-size:13px;margin-top:6px;color:${rd.c}"><b>${esc(rd.t)}</b> <span class="muted">(${oiSrc[0] ? `${oiSrc[0]} 미결제 24시간 ${pct(oiSrc[1])}` : '미결제 변화 자료 없음'})</span></div>${o.gt && liqLine(o.gt) ? `<div style="font-size:13px;margin-top:4px">💥 24시간 ${liqLine(o.gt)} <span class="muted">(게이트)</span></div>` : ''}
       <div class="tblwrap"><table class="md" style="margin-top:6px"><thead><tr><th></th><th>OKX</th><th>바이낸스</th><th>바이비트</th></tr></thead><tbody>
         <tr><td>미결제약정</td><td>${k.oiUsd ? money(k.oiUsd) : '-'}</td><td>${b.oiUsd ? money(b.oiUsd) : '-'}</td><td>${y.oiUsd ? money(y.oiUsd) : '-'}</td></tr>
