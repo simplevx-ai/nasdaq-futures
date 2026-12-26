@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.11.6';
+const APP_VERSION = '1.11.7';
 
 /* ───────── 저장(IndexedDB 키-값) ───────── */
 const KV = (() => {
