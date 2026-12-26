@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.11.5';
+const APP_VERSION = '1.11.6';
 
 /* ───────── 저장(IndexedDB 키-값) ───────── */
 const KV = (() => {
@@ -57,8 +57,8 @@ async function okxQ(path) {
     try { return await okxGet(path); } catch (e) { if (!/Too Many|429/i.test(e.message) || t === 2) throw e; await sleep(800 * (t + 1)); }
   }
 }
-const bnGet = async (path) => { let r; try { r = await fetch('https://fapi.binance.com' + path); } catch { throw new Error('바이낸스 시세를 받지 못했습니다'); } const j = await r.json(); if (j && j.code && j.msg) throw new Error('바이낸스: ' + j.msg); return j; };
-const byGet = async (path) => { let r; try { r = await fetch('https://api.bybit.com' + path); } catch { throw new Error('바이비트 시세를 받지 못했습니다'); } const j = await r.json(); if (j.retCode !== 0) throw new Error('바이비트: ' + (j.retMsg || j.retCode)); return j.result; };
+const bnGet = async (path) => { let r; try { r = await fetch('https://fapi.binance.com' + path); } catch { throw new Error('바이낸스 시세를 받지 못했습니다'); } const j = await r.json().catch(() => { throw new Error('바이낸스 응답을 읽지 못했습니다'); }); if (j && j.code && j.msg) throw new Error('바이낸스: ' + j.msg); return j; };
+const byGet = async (path) => { let r; try { r = await fetch('https://api.bybit.com' + path); } catch { throw new Error('바이비트 시세를 받지 못했습니다'); } const j = await r.json().catch(() => { throw new Error('바이비트 응답을 읽지 못했습니다'); }); if (j.retCode !== 0) throw new Error('바이비트: ' + (j.retMsg || j.retCode)); return j.result; };
 // 바이비트가 'ETF'로 분류한 무기한 선물 목록(하루 한 번) → 목록에 없는 ETF도 자동으로 스캐너에 들어감
 async function bybitEtfs() {
   const hit = await KV.get('byEtf', null);
@@ -102,9 +102,15 @@ async function tickers() {
     out[s].px = out[s].okx || out[s].bn || out[s].by;
     out[s].range = ['okx', 'bn', 'by'].map((k) => out[s][k] && out[s][k].rg).find((v) => v != null && Number.isFinite(v)) ?? null;
   }
+  if (!Object.keys(out).length) throw new Error('거래소 시세를 받지 못했습니다(인터넷 확인)'); // 빈 결과를 저장하면 1분 동안 빈 화면이 됨
   const data = { t: out, extra, stocks, okxOk: o.status === 'fulfilled', bnOk: b.status === 'fulfilled' && Array.isArray(b.value), byOk: y.status === 'fulfilled', at: Date.now() };
   KV.set('tickers', { at: Date.now(), data }).catch(() => {});
   return data;
+}
+// 차트: 시세가 늦으면 빈 화면 대신 '받는 중'을 먼저 보여 줌
+async function tickersWait(live) {
+  const t = setTimeout(() => { if (live()) view().innerHTML = '<div class="card"><div class="muted">거래소 시세를 받는 중… (처음엔 10~20초)</div></div>'; }, 300);
+  try { return await tickers(); } finally { clearTimeout(t); }
 }
 // 바이비트 봉: 최신이 앞, [시작, 시가, 고가, 저가, 종가, 거래량, 거래대금], 진행 중인 봉 포함 → 끝난 봉만
 const fromBybit = (rows, ms) => (rows || []).filter((k) => +k[0] + ms <= Date.now()).map((k) => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })).reverse();
@@ -114,7 +120,7 @@ async function candlesFrom(sym, src, tf) {
   const data = src === 'okx' ? SCAN.fromOkx(await okxQ(`/market/candles?instId=${sym}-USDT-SWAP&bar=${TF[tf].okx}&limit=300`))
     : src === 'bn' ? SCAN.fromBinance(await bnGet(`/fapi/v1/klines?symbol=${sym}USDT&interval=${TF[tf].bn}&limit=300`))
     : fromBybit((await byGet(`/v5/market/kline?category=linear&symbol=${sym}USDT&interval=${TF[tf].by}&limit=300`)).list, TF[tf].ms);
-  KV.set(key, { at: Date.now(), data }).catch(() => {});
+  if (data.length) KV.set(key, { at: Date.now(), data }).catch(() => {});
   return data;
 }
 // OKX(직접 거래하는 곳) → 바이비트 → 바이낸스 순. 봉이 40개 미만이면 다음 거래소
@@ -163,18 +169,21 @@ const routes = [
   [/^#\/t$/, 'tools', viewTools],
 ];
 let renderGen = 0; // 화면이 바뀌면 늦게 끝난 이전 화면의 오류는 버림
+const RETRY = '<div style="margin-top:8px"><button class="btn small" type="button" onclick="render()">다시 시도</button></div>'; // 못 받았을 때 붙이는 단추
 async function render() {
   const gen = ++renderGen;
   const h = (location.hash || '#/').split('?')[0];
   for (const [re, tab, fn] of routes) {
     const m = h.match(re);
-    if (m) { document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab)); try { await fn(m); } catch (e) { console.error(e); if (gen !== renderGen) return; view().innerHTML = `<div class="card errbox">오류: ${esc(e.message)}</div>`; } return; }
+    if (m) { document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab)); try { await fn(m); } catch (e) { console.error(e); if (gen !== renderGen) return; view().innerHTML = `<div class="card errbox">오류: ${esc(e.message)}${RETRY}</div>`; } return; }
   }
   location.hash = '#/';
 }
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
-// 실시간: 화면에 보이는 가격 칸(data-lp)만 15초마다 OKX 한 번 요청으로 새로 바꿈(OKX에 없는 종목은 그대로)
-setInterval(async () => {
+// 실시간: 화면에 보이는 가격 칸(data-lp)만 15초마다 OKX 한 번 요청으로 새로 바꿈(OKX에 없는 종목은 그대로, 앞 요청이 아직이면 건너뜀)
+let lpBusy = false;
+setInterval(async () => { if (lpBusy) return; lpBusy = true; try { await lpTick(); } catch { /* 다음에 */ } finally { lpBusy = false; } }, 15e3);
+async function lpTick() {
   const els = [...document.querySelectorAll('[data-lp]')];
   if (!els.length || document.visibilityState !== 'visible') return;
   let L; try { L = await okxGet('/market/tickers?instType=SWAP'); } catch { return; }
@@ -185,7 +194,7 @@ setInterval(async () => {
     if (k !== 'p') el.className = chg > 0 ? 'up' : chg < 0 ? 'down' : '';
     el.textContent = k === 'p' ? fmt(last) : k === 'c' ? (el.dataset.pre || '') + pct(chg) + (el.dataset.sfx || '') : `${fmt(last)} ${pct(chg)}`;
   });
-}, 15e3);
+}
 $('#backBtn').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/')));
 const DISC = '📘 정해진 조건으로 계산한 공부용 정보입니다. 매수·매도 추천이 아니며 <b>자동 주문은 하지 않습니다</b>. 3배 레버리지 상품을 선물로 거래하면 손실이 원금보다 커질 수 있습니다.';
 const scChip = (label, s) => `<span class="scchip s${Math.min(s, 4)}">${label} ${s}/5 ${SCAN.strength(s)}</span>`;
@@ -217,9 +226,10 @@ async function viewScan() {
     <div class="disc">OKX·바이낸스·바이비트 공개 시세 · 자동 주문 없음 · v${APP_VERSION}</div>`;
   view().querySelectorAll('[data-set]').forEach((b) => { b.onclick = async () => { prefs.set = b.dataset.set; await KV.set('scanPrefs', prefs); viewScan(); }; });
   view().querySelectorAll('[name=tf]').forEach((r) => { r.onchange = async () => { prefs.tf = r.value; await KV.set('scanPrefs', prefs); viewScan(); }; });
-  view().querySelectorAll('[data-sort]').forEach((b) => { b.onclick = async () => { prefs.sort = b.dataset.sort; await KV.set('scanPrefs', prefs); view().querySelectorAll('[data-sort]').forEach((x) => x.classList.toggle('on', x === b)); drawList(); }; });
+  view().querySelectorAll('[data-sort]').forEach((b) => { b.onclick = async () => { prefs.sort = b.dataset.sort; await KV.set('scanPrefs', prefs); view().querySelectorAll('[data-sort]').forEach((x) => x.classList.toggle('on', x === b)); if (ready) drawList(); }; });
+  let ready = false; // 자료가 오기 전에 정렬을 눌러도 오류가 안 나게(고른 정렬은 저장돼 처음 그릴 때 쓰임)
 
-  let T; try { T = await tickers(); } catch (e) { if (live()) $('#list').innerHTML = `<div class="card errbox">${esc(e.message)}</div>`; return; }
+  let T; try { T = await tickers(); } catch (e) { if (live()) { $('#list').innerHTML = `<div class="card errbox">${esc(e.message)}${RETRY}</div>`; $('#mkt').innerHTML = '<div class="muted">시장 방향: 시세를 받지 못해 계산하지 못했습니다.</div>'; } return; }
   if (!live()) return;
   if (!SETS[prefs.set]) prefs.set = 'top';
   const all = Object.keys(T.t).sort((a, b) => T.t[b].vol - T.t[a].vol), etfs = all.filter((s) => !isStock(s)), stks = all.filter((s) => isStock(s) && (T.t[s].okx || T.t[s].px));
@@ -235,16 +245,16 @@ async function viewScan() {
     const htf = HIGHER[prefs.tf], hi = !htf ? null : htf === '1D' ? d : SCAN.analyze((await candles(s, htf, T)).cs, { dayStart: dayStartUtc() });
     let lv = null, bz = null, sz = null, st = null;
     if (!a.error) { lv = LV.levels(A.cs, a.atr); bz = LV.buyZone(lv, a); sz = LV.sellZone(lv, a); st = LV.strong(A.cs, a, hi && !hi.error ? hi : null, lv, SCAN.rsiSeries(A.cs.map((k) => k.c))); }
-    done++; const el = $('#list .muted'); if (el) el.textContent = `분석 중… ${done}/${syms.length}`;
+    done++; const el = $('#list .muted'); if (el && live()) el.textContent = `분석 중… ${done}/${syms.length}`;
     return { s, src: A.src, a, d: d && !d.error ? d : null, tk: T.t[s], hiTf: htf, bz, sz, st };
   });
   if (!live()) return;
-  if (prefs.set === 'fav' && !syms.length) return;
   const okRows = R.filter((x) => x && !x.error && x.a && !x.a.error);
   // 일봉 변동성(ATR)까지 너무 크면 뺌
   const hot = okRows.filter((x) => x.d && x.d.atrPct >= (isStock(x.s) ? STOCK_MAX.atr : CALM.atr)), rows = okRows.filter((x) => !hot.includes(x)).slice(0, 20);
   const skipNote = [...skipped.map((s) => `${s}(${calmWhy(T.t[s])})`), ...hot.map((x) => `${x.s}(일봉 변동성 ${x.d.atrPct.toFixed(1)}%)`)];
   function drawList() {
+    if (!live()) return;
     const key = { up: (x) => x.a.upScore * 10 + (x.st ? x.st.nb : 0) - x.a.dnScore, dn: (x) => x.a.dnScore * 10 + (x.st ? x.st.ns : 0) - x.a.upScore, strong: (x) => (x.st ? Math.max(x.st.strongBuy ? x.st.nb : 0, x.st.strongSell ? x.st.ns : 0) : 0), spike: (x) => x.a.volRatio || 0, atr: (x) => (x.d && x.d.atrPct) || 0 }[prefs.sort] || ((x) => x.a.upScore);
     let L = rows.slice().sort((p, q) => key(q) - key(p));
     if (prefs.sort === 'strong') L = L.filter((x) => x.st && (x.st.strongBuy || x.st.strongSell));
@@ -255,9 +265,10 @@ async function viewScan() {
     }
     if (prefs.sort === 'strong') head = `<div class="muted" style="font-size:13px;margin-bottom:8px">기본 점수 4 이상 + 추가 확인 5가지 중 3가지 이상인 종목만 보여 줍니다.${L.length ? '' : '<br><b>지금은 강한 신호가 없습니다.</b> 확인이 덜 된 신호는 반등·하락 전환 목록에서 보세요.'}</div>`;
     if (prefs.sort === 'spike') head = `<div class="muted" style="font-size:13px;margin-bottom:8px">2배 이상 급증: ${L.filter((x) => x.a.volRatio >= 2).map((x) => `${x.s} ${x.a.volRatio.toFixed(1)}배(${x.a.price >= x.a.open ? '양봉' : '음봉'})`).join(', ') || '없음'}</div>`;
-    $('#list').innerHTML = `<div class="card"><h2>${SORTS[prefs.sort] || ''} <span class="muted">(${L.length}종목 · ${TF[prefs.tf].label})</span></h2>${head}${L.map((x, i) => scanRow(x, i, prefs.sort)).join('') || (prefs.sort === 'strong' ? '' : '<div class="muted">종목이 없습니다.</div>')}${skipNote.length ? `<details style="margin-top:6px"><summary class="muted" style="font-size:12px">🚫 변동성이 크거나 거래가 적어 뺀 종목 ${skipNote.length}개</summary><div class="muted" style="font-size:12px;margin-top:4px">${skipNote.map(esc).join(' · ')}</div></details>` : ''}</div>`;
+    $('#list').innerHTML = `<div class="card"><h2>${SORTS[prefs.sort] || ''} <span class="muted">(${L.length}종목 · ${TF[prefs.tf].label})</span></h2>${head}${L.map((x, i) => scanRow(x, i, prefs.sort)).join('') || (syms.length && !okRows.length ? `<div class="muted">봉을 받지 못했습니다(인터넷 확인).${RETRY}</div>` : prefs.sort === 'strong' ? '' : '<div class="muted">종목이 없습니다.</div>')}${skipNote.length ? `<details style="margin-top:6px"><summary class="muted" style="font-size:12px">🚫 변동성이 크거나 거래가 적어 뺀 종목 ${skipNote.length}개</summary><div class="muted" style="font-size:12px;margin-top:4px">${skipNote.map(esc).join(' · ')}</div></details>` : ''}</div>`;
   }
-  drawList();
+  ready = !(prefs.set === 'fav' && !syms.length); // 아직 본 종목이 없으면 위 안내 글을 그대로 둠(시장 방향은 계산)
+  if (ready) drawList();
   const mk = await pool(['QQQ', 'SPY'], 2, async (s) => ({ s, d: SCAN.analyze((await candles(s, '1D', T)).cs, { daily: true }) }));
   if (!live()) return;
   const ses = usSession();
@@ -310,7 +321,7 @@ async function viewChart(sym) {
   const prefs = await KV.get('chartPrefs', { tf: '1H' }); prefs.tf = fixTf(prefs.tf);
   await KV.set('lastChart', sym);
   { const v = await KV.get('views', {}); v[sym] = (v[sym] || 0) + 1; await KV.set('views', v); }
-  const T = await tickers();
+  const T = await tickersWait(live);
   if (!live()) return;
   const CL = chartLists(T), inCat = Object.keys(CL).find((c) => CL[c].includes(sym));
   let cat = inCat || (await KV.get('chartCat', null)) || (isStock(sym) ? 'stock' : 'idx'); if (!CL[cat]) cat = 'idx';
@@ -329,8 +340,8 @@ async function viewChart(sym) {
   $('#other').onchange = (e) => { if (e.target.value) location.hash = '#/c/' + e.target.value; };
   // 분류를 누르면 그 분류의 종목 칩으로 바꾸고, 첫 종목 차트로
   view().querySelectorAll('[data-ccat]').forEach((b) => { b.onclick = async () => { const c = b.dataset.ccat; await KV.set('chartCat', c); if (CL[c] && CL[c].length) location.hash = '#/c/' + (CL[c].includes(sym) ? sym : CL[c][0]); }; });
-  view().querySelectorAll('[name=tf]').forEach((r) => { r.onchange = async () => { prefs.tf = r.value; await KV.set('chartPrefs', prefs); viewChart(sym); }; });
-  let A; try { A = await candles(sym, prefs.tf, T); } catch (e) { if (live()) $('#sum').innerHTML = `<div class="card errbox">${esc(e.message)}</div>`; return; }
+  view().querySelectorAll('[name=tf]').forEach((r) => { r.onchange = async () => { prefs.tf = r.value; await KV.set('chartPrefs', prefs); render(); }; });
+  let A; try { A = await candles(sym, prefs.tf, T); } catch (e) { if (live()) $('#sum').innerHTML = `<div class="card errbox">${esc(e.message)}${RETRY}</div>`; return; }
   if (!live()) return;
   const cs = A.cs, a = SCAN.analyze(cs, { dayStart: dayStartUtc(), daily: prefs.tf === '1D' });
   if (a.error) { $('#sum').innerHTML = `<div class="card errbox">${esc(a.error)}</div>`; return; }
@@ -445,7 +456,7 @@ async function futData() {
     out[s] = o;
   });
   const data = { at: Date.now(), rows: out };
-  KV.set('fut', { at: Date.now(), data }).catch(() => {});
+  if (Object.values(out).some((o) => (o.okx && o.okx.funding != null) || [o.bn, o.by, o.gt].some((x) => x && (x.oiChg != null || x.ls != null)))) KV.set('fut', { at: Date.now(), data }).catch(() => {}); // 새로 받은 것이 하나라도 있을 때만 저장
   return data;
 }
 // 가격과 미결제(계약 수) 변화로 지금 무슨 일이 일어나는지
@@ -484,7 +495,7 @@ async function viewFut() {
   BNQ.card($('#xbnq')).catch(() => {}); // 🧠 비트코인·나스닥 분석(평일 18시 갱신)
   macroCard($('#mk'), { title: '🌍 시장 전체(선물 기준)', groups: ['perp', 'us', 'fx', 'kr'] }).catch(() => {});
   econCard($('#xecon')).catch(() => {}); liqAlertCard($('#xliqA')).catch(() => {});
-  let D; try { D = await futData(); } catch (e) { if (live()) $('#fut').innerHTML = `<div class="card errbox">${esc(e.message)}</div>`; return; }
+  let D; try { D = await futData(); } catch (e) { if (live()) $('#fut').innerHTML = `<div class="card errbox">${esc(e.message)}${RETRY}</div>`; return; }
   if (!live()) return;
   const fr = (x) => (x == null ? '-' : (x * 100).toFixed(4) + '%');
   const rows = FUT_SYMS.map((s) => D.rows[s]).filter(Boolean).map((o) => {

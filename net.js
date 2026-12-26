@@ -2,15 +2,16 @@
  * AI 마켓 스캐너·선물 스캐너·코인 스캐너가 같은 파일을 쓴다(앱 파일보다 먼저 불러옴).
  * - 다른 주소(거래소 API·구글 스크립트)로 가는 fetch만 감싼다. 앱 자기 파일은 그대로.
  * - GET: 12초 안에 응답이 없거나 네트워크 오류·429·5xx면 0.8초 쉬고 한 번 더(그래도 안 되면 원래처럼 오류 → 앱의 다음 거래소로 넘어감)
- * - POST(구글 스크립트): 30초 제한, 재시도 안 함(알림 저장 같은 일이 두 번 되지 않게)
+ * - POST(구글 스크립트): 30초 제한, 재시도 안 함(알림 저장 같은 일이 두 번 되지 않게). 원래 오래 걸리는 요청은 앱이 init.timeoutMs로 더 길게 정함(느림 표시도 안 띄움)
+ * - 답이 오다가 멈추면 60초에 끊고, 영어 오류 글은 우리말로 바꿈
  * - 요청 하나가 6초 넘게 걸리면 화면 아래에 '연결이 느립니다 · 다시 시도' 표시
  */
 (() => {
   if (window.__netWrapped) return;
   window.__netWrapped = true;
   const raw = window.fetch.bind(window);
-  const GET_MS = 12000, POST_MS = 30000, SLOW_MS = 6000;
-  let pending = 0, slowTimer = null;
+  const GET_MS = 12000, POST_MS = 30000, BODY_MS = 60000, SLOW_MS = 6000;
+  let slow = 0; // 지금 6초 넘게 걸리는 요청 수
   const bar = () => {
     let b = document.getElementById('netSlow');
     if (!b) {
@@ -23,22 +24,28 @@
     return b;
   };
   const show = (on) => { try { bar().style.display = on ? 'flex' : 'none'; } catch { /* 화면 준비 전 */ } };
-  const begin = () => { pending++; if (!slowTimer) slowTimer = setTimeout(() => { slowTimer = null; if (pending > 0) show(true); }, SLOW_MS); };
-  const end = () => { pending = Math.max(0, pending - 1); if (!pending) { clearTimeout(slowTimer); slowTimer = null; show(false); } };
+  const begin = () => { let on = false; const t = setTimeout(() => { on = true; slow++; show(true); }, SLOW_MS); return () => { clearTimeout(t); if (on && !--slow) show(false); }; };
   const once = async (input, init, ms) => {
-    const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+    const ac = new AbortController(); let late = false, t = 0;
+    const cut = (n) => { clearTimeout(t); t = setTimeout(() => { late = true; ac.abort(); }, n); };
+    const ko = (e) => (init && init.signal && init.signal.aborted ? e : new Error(late ? '인터넷이 느려서 답을 받지 못했습니다' : e && e.name === 'SyntaxError' ? '응답을 읽지 못했습니다' : '인터넷 연결을 확인해 주세요'));
     if (init && init.signal) init.signal.addEventListener('abort', () => ac.abort());
-    try { return await raw(input, { ...(init || {}), signal: ac.signal }); }
-    finally { clearTimeout(t); }
+    cut(ms);
+    try {
+      const r = await raw(input, { ...(init || {}), signal: ac.signal });
+      cut(BODY_MS); // 여기부터는 내용을 내려받는 시간
+      for (const k of ['json', 'text']) { const read = r[k].bind(r); r[k] = () => read().catch((e) => { throw ko(e); }).finally(() => clearTimeout(t)); }
+      return r;
+    } catch (e) { clearTimeout(t); throw ko(e); }
   };
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input && input.url;
     let other = false; try { other = new URL(url, location.href).origin !== location.origin; } catch { other = false; }
     if (!other) return raw(input, init);
     const post = !!(init && init.method && init.method.toUpperCase() !== 'GET');
-    begin();
+    const end = post && init.timeoutMs ? () => {} : begin();
     try {
-      if (post) return await once(input, init, POST_MS);
+      if (post) return await once(input, init, init.timeoutMs || POST_MS);
       try {
         const r = await once(input, init, GET_MS);
         if (r.status === 429 || r.status >= 500) { await new Promise((ok) => setTimeout(ok, 800)); return await once(input, init, GET_MS); }

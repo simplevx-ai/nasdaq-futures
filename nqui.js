@@ -19,7 +19,7 @@ async function nqHist(inst, bar, pages) {
     if (!r.length) break; rows = rows.concat(r); after = r[r.length - 1][0];
   }
   const data = NQ.fromOkx(rows);
-  KV.set(key, { at: Date.now(), data }).catch(() => {});
+  if (data.length) KV.set(key, { at: Date.now(), data }).catch(() => {});
   return data;
 }
 async function nqLoad() {
@@ -42,7 +42,7 @@ async function viewNq(live = takeView()) {
   setTitle('🔔 QQQ 규칙 신호');
   view().innerHTML = '<div class="card"><div class="muted">OKX 시세를 받는 중… (처음엔 10초쯤)</div></div>';
   let D;
-  try { D = await nqLoad(); } catch (e) { if (live()) view().innerHTML = `<div class="card errbox">${esc(e.message)}</div>`; return false; }
+  try { D = await nqLoad(); } catch (e) { if (live()) view().innerHTML = `<div class="card errbox">${esc(e.message)}${RETRY}</div>`; return false; }
   if (!live()) return false;
   const ev = NQ.evaluate(D.qd, { TQQQ: D.T, SQQQ: D.S }), R = ev.regime, st = R ? NQ_STATE_KO[R.state] : null, bt = ev.bt, s = bt.stats;
   const cfg = await KV.get('nqAlert', { enabled: false }), rs = await KV.get('relayStatus', {});
@@ -71,7 +71,7 @@ async function viewNq(live = takeView()) {
 
   // 3) 과거 시험
   const tr = bt.trades.slice().reverse();
-  const btCard = `<div class="card"><h2>과거 시험 <span class="muted">(규칙 그대로, ${s.from ? new Date(s.from).toLocaleDateString('ko-KR') : '-'}부터)</span></h2>
+  const btCard = `<div class="card"><h2>과거 시험 <span class="muted">(규칙 그대로, ${Number.isFinite(s.from) ? new Date(s.from).toLocaleDateString('ko-KR') : '-'}부터)</span></h2>
     <div class="grid2" style="font-size:14px"><div>거래 <b>${s.n}번</b></div><div>이긴 비율 <b>${s.winRate != null ? s.winRate.toFixed(0) + '%' : '-'}</b></div>
       <div>합계 <b class="${s.totalR > 0 ? 'up' : 'down'}">${n2(s.totalR)}R</b> <span class="muted">(${pct(s.totalPct)})</span></div><div>평균 <b>${n2(s.avgR)}R</b></div>
       <div>가장 깊은 하락 <b>${n2(s.maxDD)}R</b></div><div class="muted">그냥 들고 있었다면: TQQQ ${pct(s.holdT)} · SQQQ ${pct(s.holdS)}</div></div>

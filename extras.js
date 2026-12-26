@@ -19,8 +19,8 @@ async function paCard(host, a) {
   const key = 'pa:' + a.app;
   let L = await KV.get(key, []);
   const on = await relayOn();
-  if (on) { try { const d = await relay('getPriceAlerts', { app: a.app }); if (d.items) { const f = {}; d.items.forEach((x) => { f[x.id] = x.fired; }); L.forEach((x) => { if (f[x.id] !== undefined) x.fired = f[x.id]; }); await KV.set(key, L); } } catch { /* 저장된 것으로 */ } }
   const mine = L.filter((x) => x.kind === a.kind && x.sym === a.sym);
+  let saving = false;
   const draw = () => {
     host.innerHTML = `<div class="card"><h2>🎯 가격 도달 알림 <span class="muted">(디스코드, 10분마다 확인)</span></h2>
       ${on ? '' : '<div class="warnlist" style="font-size:12px">설정(계산기) 탭에서 알림 스크립트를 연결해야 디스코드 알림이 갑니다(아래 소리 알림은 연결 없이도 됨).</div>'}
@@ -31,7 +31,8 @@ async function paCard(host, a) {
       <button class="btn primary block" id="paAdd" type="button" style="margin-top:6px">+ 알림 추가</button>
       <div style="margin-top:8px">${mine.length ? mine.map((x) => `<div class="row spread" style="font-size:13px;padding:4px 0;border-bottom:1px solid var(--line)"><span>${x.dir === 'up' ? '⬆️ 이상' : '⬇️ 이하'} <b>${xNum(x.price)}</b>${x.note ? ' · ' + esc(x.note) : ''}${x.fired ? ` <span style="color:var(--green)">✅ 보냄 ${new Date(x.fired).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>` : ''}</span><span>${x.fired ? `<button class="btn small" type="button" data-par="${x.id}">다시 켜기</button>` : ''}<button class="btn small danger" type="button" data-pad="${x.id}">삭제</button></span></div>`).join('') : '<div class="muted" style="font-size:12px">이 종목에 걸린 알림이 없습니다.</div>'}</div>
       <div class="muted" style="font-size:11px;margin-top:4px">이 앱 전체 알림 ${L.length}/30개 · 닿으면 한 번 보내고 멈춥니다(다시 켜기 가능)</div></div>`;
-    const save = async () => { await KV.set(key, L); if (on) { try { await relay('savePriceAlerts', { app: a.app, items: L }); } catch (e) { alert('알림 저장 실패: ' + e.message); } } draw(); };
+    // 저장하는 동안(답이 늦을 수 있음) 단추를 잠가 같은 알림이 두 번 들어가지 않게
+    const save = async () => { saving = true; host.querySelectorAll('button').forEach((b) => { b.disabled = true; }); host.querySelector('#paAdd').textContent = '저장 중…'; try { await KV.set(key, L); if (on) await relay('savePriceAlerts', { app: a.app, items: L }); } catch (e) { alert('알림 저장 실패: ' + e.message); } finally { saving = false; draw(); } };
     host.querySelector('#paSnd').onclick = () => { const on2 = !paSoundOn(a.app); paSoundSet(a.app, on2); if (on2) { paSpeak('차트확인', true); paSoundStart(a.app); } draw(); };
     host.querySelector('#paAdd').onclick = async () => {
       const p = parseFloat(host.querySelector('#paP').value); if (!(p > 0)) { alert('가격을 넣으세요'); return; }
@@ -46,6 +47,13 @@ async function paCard(host, a) {
     const pin = host.querySelector('#paP'), dsel = host.querySelector('#paD'); pin.oninput = () => { const p = parseFloat(pin.value); if (a.last && p > 0) dsel.value = p >= a.last ? 'up' : 'down'; };
   };
   draw();
+  // 이미 보낸 알림 표시(✅)는 카드를 먼저 보여 준 뒤 스크립트에 물어 맞춤 — 그 사이 새로 넣은 알림은 건드리지 않음
+  if (on) { try { const d = await relay('getPriceAlerts', { app: a.app }); if (d.items) {
+    const f = {}; d.items.forEach((x) => { f[x.id] = x.fired; });
+    const put = (A) => A.filter((x) => f[x.id] !== undefined && x.fired !== f[x.id]).map((x) => { x.fired = f[x.id]; }).length;
+    const now = await KV.get(key, []); if (put(now)) await KV.set(key, now);
+    if (put(L) && !saving && host.isConnected && !host.contains(document.activeElement)) { const F = ['#paP', '#paD', '#paN'], v = F.map((s) => host.querySelector(s).value); draw(); F.forEach((s, i) => { host.querySelector(s).value = v[i]; }); }
+  } } catch { /* 저장된 것으로 */ } }
 }
 
 /* ── 🧭 여러 봉 판단표 ── getCs(tf) → 봉 배열(오래된 것부터). tfs = [[키, 이름], …] */
@@ -99,7 +107,7 @@ async function liqMapData(base) {
     const top = (k) => bins.filter((x) => x[k] > 0).sort((x, y) => y[k] - x[k]).slice(0, 3).map((x) => ({ px: x.px, usd: x[k] }));
     d = { ok: true, price: p, bins, longs: top('long'), shorts: top('short'), hours: cs.length, src: '바이낸스' };
   } catch (e) {
-    if (!(await relayOn())) throw new Error('바이낸스 선물에 없는 종목입니다(알림 스크립트를 연결하면 OKX로 계산)');
+    if (!(await relayOn())) throw new Error(/바이낸스 없음|응답 400/.test(e.message) ? '바이낸스 선물에 없는 종목입니다(알림 스크립트를 연결하면 OKX로 계산)' : `바이낸스 시세를 받지 못했습니다(${e.message})`);
     d = await relay('liqmap', { base });
     if (!d.ok) throw new Error(d.error || '계산 못 함');
   }
@@ -137,6 +145,7 @@ async function whaleCard(host, base) {
       xJson(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=1h&limit=24`),
       xJson(`https://fapi.binance.com/futures/data/takerlongshortRatio?symbol=${sym}&period=1h&limit=24`),
       xJson(`https://fapi.binance.com/fapi/v1/aggTrades?symbol=${sym}&limit=1000`)]);
+    if (![top, acc, tk, tr].every((x) => Array.isArray(x) && x.length)) throw new Error('자료 없음');
     const last = (L, k) => +L[L.length - 1][k], first = (L, k) => +L[0][k];
     const topL = last(top, 'longAccount') * 100, topL0 = first(top, 'longAccount') * 100, allL = last(acc, 'longAccount') * 100;
     const tb = tk.reduce((a, x) => a + +x.buyVol, 0), ts = tk.reduce((a, x) => a + +x.sellVol, 0);
@@ -149,7 +158,7 @@ async function whaleCard(host, base) {
         <div>상위 트레이더 롱 비율<br><b>${topL.toFixed(1)}%</b> <span class="muted">(24시간 전 ${topL0.toFixed(1)}%)</span></div>
         <div>전체 계정 롱 비율<br><b>${allL.toFixed(1)}%</b></div>
         <div>큰 체결(최근 1000건 중 $${xUsd(cut)} 이상)<br><b class="up">매수 $${xUsd(bb)}</b> · <b class="down">매도 $${xUsd(bs)}</b></div>
-        <div>24시간 시장가 매수÷매도<br><b class="${tb >= ts ? 'up' : 'down'}">${(tb / ts).toFixed(2)}</b></div></div>
+        <div>24시간 시장가 매수÷매도<br><b class="${tb >= ts ? 'up' : 'down'}">${ts ? (tb / ts).toFixed(2) : '-'}</b></div></div>
       <div style="font-size:13px;margin-top:6px">${gap >= 5 ? '🟢 고래(상위 트레이더)가 개인보다 롱 쪽으로 더 실림' : gap <= -5 ? '🟠 고래가 개인보다 숏 쪽 — 개인만 롱이 많으면 하락 때 청산 위험' : '🟡 고래와 개인 방향이 비슷함'}${bb > bs * 1.5 ? ' · 큰 주문은 사는 쪽이 우세' : bs > bb * 1.5 ? ' · 큰 주문은 파는 쪽이 우세' : ''}</div>
       <div class="muted" style="font-size:11px;margin-top:4px">거래소 입출금(지갑 이동)은 유료 온체인 데이터가 필요해 넣지 않았고, 대신 거래소 안의 큰 체결과 상위 트레이더 포지션으로 고래 방향을 봅니다 · 공부용</div></div>`;
   } catch (e) { if (host.isConnected) host.innerHTML = `<div class="card muted" style="font-size:12px">🐋 고래 흐름: 바이낸스 선물에 ${esc(base)}가 없거나 받지 못했습니다(${esc(e.message)}).</div>`; }
@@ -160,7 +169,7 @@ async function etfCard(host) {
   if (!host) return;
   if (!(await relayOn())) { host.innerHTML = '<div class="card muted" style="font-size:12px">🏦 비트코인·이더리움 ETF 입출금: 알림 스크립트를 연결하면 볼 수 있습니다.</div>'; return; }
   host.innerHTML = '<div class="card"><h2>🏦 비트코인·이더리움 현물 ETF 입출금</h2><div class="muted">받는 중…</div></div>';
-  let d; try { const h = await KV.get('etfFlow', null); d = h && Date.now() - h.at < 60 * 60e3 ? h.data : await relay('etf'); if (d.ok) KV.set('etfFlow', { at: Date.now(), data: d }).catch(() => {}); } catch (e) { d = { ok: false, error: e.message }; }
+  let d; try { const h = await KV.get('etfFlow', null); if (h && Date.now() - h.at < 60 * 60e3) d = h.data; else { d = await relay('etf'); if (d.ok) KV.set('etfFlow', { at: Date.now(), data: d }).catch(() => {}); } } catch (e) { d = { ok: false, error: e.message }; }
   if (!host.isConnected) return;
   if (!d.ok) { host.innerHTML = `<div class="card"><h2>🏦 코인 현물 ETF 입출금</h2><div class="muted" style="font-size:13px">${d.needKey ? 'SoSoValue 무료 API 키가 필요합니다: sosovalue.com 가입 → API 키 발급 → 구글 Apps Script 프로젝트 설정 → 스크립트 속성에 <b>SOSO_API_KEY</b>로 직접 넣기(키는 앱에 넣지 않음).' : esc(d.error || '받지 못했습니다')}</div></div>`; return; }
   const tbl = (L, nm) => { const mx = Math.max(...L.slice(0, 10).map((x) => Math.abs(x.net)), 1), s5 = L.slice(0, 5).reduce((a, x) => a + x.net, 0); return `<h4>${nm} <span class="${s5 >= 0 ? 'up' : 'down'}" style="font-size:13px">최근 5일 ${s5 >= 0 ? '+' : ''}$${xUsd(s5)}</span></h4>${L.slice(0, 10).map((x) => `<div style="display:flex;align-items:center;gap:6px;font-size:12px;height:16px"><span style="width:44px" class="muted">${String(x.date).slice(5)}</span><span style="height:10px;width:${Math.max(2, (Math.abs(x.net) / mx) * 60)}%;background:${x.net >= 0 ? '#1F9D63' : '#D64545'};border-radius:2px"></span><span>${x.net >= 0 ? '+' : ''}$${xUsd(x.net)}</span></div>`).join('')}`; };
@@ -173,9 +182,9 @@ async function econCard(host) {
   if (!host) return;
   if (!(await relayOn())) { host.innerHTML = '<div class="card muted" style="font-size:12px">📅 경제 일정: 알림 스크립트를 연결하면 이번 주 FOMC·CPI·고용 등 발표 시간이 나옵니다.</div>'; return; }
   host.innerHTML = '<div class="card"><h2>📅 이번 주 경제 일정</h2><div class="muted">받는 중…</div></div>';
-  let d; try { const h = await KV.get('econW', null); d = h && Date.now() - h.at < 60 * 60e3 ? h.data : await relay('econ'); if (d.ok) KV.set('econW', { at: Date.now(), data: d }).catch(() => {}); } catch (e) { d = { ok: false, error: e.message }; }
+  let d; try { const h = await KV.get('econW', null); if (h && Date.now() - h.at < 60 * 60e3) d = h.data; else { d = await relay('econ'); if (d.ok && d.items) KV.set('econW', { at: Date.now(), data: d }).catch(() => {}); } } catch (e) { d = { ok: false, error: e.message }; }
   if (!host.isConnected) return;
-  if (!d.ok) { host.innerHTML = `<div class="card muted" style="font-size:12px">📅 경제 일정: ${esc(d.error || '받지 못했습니다')}${/모르는|action/.test(d.error || '') ? ' — 알림 스크립트를 v18로 바꿔야 합니다' : ''}</div>`; return; }
+  if (!d.ok || !d.items) { host.innerHTML = `<div class="card muted" style="font-size:12px">📅 경제 일정: ${esc(d.error || '받지 못했습니다')}${/모르는|action/.test(d.error || '') ? ' — 알림 스크립트를 v18로 바꿔야 합니다' : ''}</div>`; return; }
   const now = Date.now(), fl = { USD: '🇺🇸', KRW: '🇰🇷', CNY: '🇨🇳', EUR: '🇪🇺', JPY: '🇯🇵' };
   const next = d.items.find((x) => x.t > now && x.impact === 'High');
   host.innerHTML = `<div class="card"><h2>📅 이번 주 경제 일정 <span class="muted">(중요 발표, 한국 시간)</span></h2>
@@ -192,7 +201,13 @@ async function liqAlertCard(host) {
   if (!host) return;
   if (!(await relayOn())) { host.innerHTML = ''; return; }
   let st = { enabled: false, usd: 1e7, alt: 2e6, near: true, coins: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE'] };
-  try { const d = await relay('ping'); if (d.liq) st = Object.assign(st, d.liq); } catch { /* 기본값 */ }
+  try { const d = await relay('ping'); if (d.liq) st = Object.assign(st, d.liq); }
+  catch (e) { // 못 받았는데 기본값(꺼짐)을 보여 주면 저장할 때 원래 설정이 덮이므로 다시 받게 함
+    if (!host.isConnected) return;
+    host.innerHTML = `<div class="card muted" style="font-size:12px">💥 청산 알림 설정을 받지 못했습니다(${esc(e.message)}) <button class="btn small" type="button">다시 시도</button></div>`;
+    host.querySelector('button').onclick = (ev) => { ev.target.disabled = true; liqAlertCard(host); }; return;
+  }
+  if (!host.isConnected) return;
   const opt = (L, cur) => L.map((v) => `<option value="${v}"${v === cur ? ' selected' : ''}>$${v >= 1e6 ? v / 1e6 + 'M' : v / 1e3 + 'K'}</option>`).join('');
   host.innerHTML = `<div class="card"><div class="row spread"><b>💥 청산 디스코드 알림</b><label class="row" style="margin:0"><input type="checkbox" id="lqOn"${st.enabled ? ' checked' : ''} style="width:22px;min-height:22px"> 켜기</label></div>
     <div class="grid2" style="margin-top:6px;font-size:13px"><div><label for="lqUsd">비트코인 기준(10분 합계)</label><select id="lqUsd">${opt([5e6, 1e7, 3e7, 5e7, 1e8], st.usd)}</select><div class="muted" style="font-size:11px">이더리움은 이 금액의 절반</div></div>
@@ -232,9 +247,13 @@ async function paPricesLocal(L) {
 let paTimer = null;
 function paSoundStart(app) {
   if (paTimer || !paSoundOn(app)) return;
+  let busy = false;
   const tick = async () => {
     if (!paSoundOn(app)) { clearInterval(paTimer); paTimer = null; return; }
-    if (document.visibilityState !== 'visible') return;
+    if (busy || document.visibilityState !== 'visible') return; // 앞 확인이 아직 안 끝났으면 건너뜀(같은 알림이 두 번 울리지 않게)
+    busy = true; try { await check(); } catch { /* 다음에 */ } finally { busy = false; }
+  };
+  const check = async () => {
     const L = (await KV.get('pa:' + app, [])).filter((x) => !x.fired);
     let rung = {}; try { rung = JSON.parse(localStorage.getItem('paRung:' + app) || '{}'); } catch { rung = {}; }
     const todo = L.filter((x) => !rung[x.id]); if (!todo.length) return;
@@ -257,9 +276,9 @@ async function newsCard(host) {
   if (!host) return;
   if (!(await relayOn())) { host.innerHTML = '<div class="card muted" style="font-size:12px">📰 코인 속보: 계산기 탭에서 알림 스크립트를 연결하면 실시간 한국어 속보가 나옵니다.</div>'; return; }
   const draw = async (force) => {
-    let d; try { const h = await KV.get('newsCn', null); d = !force && h && Date.now() - h.at < 60e3 ? h.data : await relay('news'); if (d.ok) KV.set('newsCn', { at: Date.now(), data: d }).catch(() => {}); } catch (e) { d = { ok: false, error: e.message }; }
+    let d; try { const h = await KV.get('newsCn', null); if (!force && h && Date.now() - h.at < 50e3) d = h.data; else { d = await relay('news'); if (d.ok && d.items) KV.set('newsCn', { at: Date.now(), data: d }).catch(() => {}); } } catch (e) { d = { ok: false, error: e.message }; }
     if (!host.isConnected) return false;
-    if (!d.ok) { host.innerHTML = `<div class="card muted" style="font-size:12px">📰 코인 속보: ${esc(d.error || '받지 못했습니다')}${/모르는|action/.test(d.error || '') ? ' — 알림 스크립트를 v20으로 바꿔야 합니다' : ''}</div>`; return true; }
+    if (!d.ok || !d.items) { host.innerHTML = `<div class="card muted" style="font-size:12px">📰 코인 속보: ${esc(d.error || '받지 못했습니다')}${/모르는|action/.test(d.error || '') ? ' — 알림 스크립트를 v20으로 바꿔야 합니다' : ''}</div>`; return true; }
     const only = host.dataset.hot === '1', L = d.items.filter((x) => !only || x.important || NEWS_HOT.test(x.title)).slice(0, 25);
     const ago = (t) => { const m = Math.round((Date.now() - t) / 60e3); return m < 60 ? m + '분 전' : Math.round(m / 60) + '시간 전'; };
     host.innerHTML = `<div class="card"><div class="row spread"><h2 style="margin:0">📰 코인 속보 <span class="muted">(1분마다)</span></h2><span><button class="btn small${only ? ' primary' : ''}" type="button" data-nh>중요만</button> <button class="btn small" type="button" data-nr>새로</button></span></div>

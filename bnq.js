@@ -40,7 +40,7 @@ const BNQ = (() => {
     if (!host) return;
     host.innerHTML = '<div class="card bq"><div class="muted">🧠 비트코인·나스닥 분석 받는 중…</div></div>';
     let J;
-    try { const r = await fetch('data/btc_nq.json?t=' + Math.floor(Date.now() / 60e3), { cache: 'no-cache' }); if (!r.ok) throw new Error('아직 분석 파일이 없습니다'); J = await r.json(); }
+    try { const r = await fetch('data/btc_nq.json?t=' + Math.floor(Date.now() / 60e3), { cache: 'no-cache' }); if (!r.ok) throw new Error('아직 분석 파일이 없습니다'); J = await r.json().catch(() => null); if (!J || !Array.isArray(J.assets) || !Array.isArray(J.facts)) throw new Error('분석 파일을 읽지 못했습니다'); }
     catch (err) { host.innerHTML = `<div class="card bq"><h2>🧠 비트코인·나스닥 분석</h2><div class="muted" style="font-size:13px">${e(err.message)} — 평일 18시에 PC가 계산해 올립니다.</div></div>`; return; }
     const ageH = (Date.now() - Date.parse(J.at)) / 3600e3;
     host.innerHTML = `<div class="card bq">

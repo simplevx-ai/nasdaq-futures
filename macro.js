@@ -16,12 +16,12 @@ function mkRead(x) {
   }
 }
 function mkRow(x, valTxt) {
-  if (x.error) return `<div class="row spread" style="font-size:13px;padding:3px 0"><span>${esc(x.name || x.key)}</span><span class="muted">못 받음</span></div>`;
+  if (x.error || !Number.isFinite(x.price)) return `<div class="row spread" style="font-size:13px;padding:3px 0"><span>${esc(x.name || x.key)}</span><span class="muted">못 받음</span></div>`;
   const [lv, why] = mkRead(x), [ic] = MK_T[lv];
-  return `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><div class="row spread" style="font-size:14px"><span>${ic} ${esc(x.name)}</span><span><b>${valTxt || x.price.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}</b> <span class="${x.chg > 0 ? 'up' : x.chg < 0 ? 'down' : ''}">${x.key === 'us10y' ? (x.diff >= 0 ? '+' : '') + x.diff.toFixed(3) + '%p' : pct(x.chg)}</span></span></div><div class="muted" style="font-size:11px">${esc(why)}</div></div>`;
+  return `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><div class="row spread" style="font-size:14px"><span>${ic} ${esc(x.name)}</span><span><b>${valTxt || x.price.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}</b> <span class="${x.chg > 0 ? 'up' : x.chg < 0 ? 'down' : ''}">${x.key === 'us10y' && Number.isFinite(x.diff) ? (x.diff >= 0 ? '+' : '') + x.diff.toFixed(3) + '%p' : pct(x.chg)}</span></span></div><div class="muted" style="font-size:11px">${esc(why)}</div></div>`;
 }
 // 전체 분위기 점수(-? ~ +?): 좋음 +1, 주의 −1, 위험 −2
-function mkMood(L) { let s = 0, n = 0; L.forEach((x) => { if (x.error) return; const lv = mkRead(x)[0]; s += lv === 'good' ? 1 : lv === 'warn' ? -1 : lv === 'bad' ? -2 : 0; n++; }); return { s, n, t: s >= 2 ? ['🟢', '위험자산에 우호적인 편'] : s <= -3 ? ['🔴', '조심할 신호가 많음'] : s <= -1 ? ['🟠', '주의 신호가 좀 있음'] : ['🟡', '뚜렷한 방향 없음'] }; }
+function mkMood(L) { let s = 0, n = 0; L.forEach((x) => { if (x.error || !Number.isFinite(x.price)) return; const lv = mkRead(x)[0]; s += lv === 'good' ? 1 : lv === 'warn' ? -1 : lv === 'bad' ? -2 : 0; n++; }); return { s, n, t: s >= 2 ? ['🟢', '위험자산에 우호적인 편'] : s <= -3 ? ['🔴', '조심할 신호가 많음'] : s <= -1 ? ['🟠', '주의 신호가 좀 있음'] : ['🟡', '뚜렷한 방향 없음'] }; }
 async function mkMacro() {
   const hit = await KV.get('mkMacro', null);
   if (hit && Date.now() - hit.at < 60e3) return hit.data; // 네이버 지표는 1분마다(스크립트 한도 아끼기)
@@ -57,8 +57,8 @@ async function macroCard(host, opt) {
   let html = '';
   if (P && (P.QQQ || P.SPY)) { const L = ['QQQ', 'SPY'].filter((k) => P[k]).map((k) => ({ key: 'perp', name: k === 'QQQ' ? '나스닥(QQQ 무기한, 24시간)' : 'S&P500(SPY 무기한, 24시간)', price: P[k].last, chg: P[k].chg })); all.push(...L); html += sec('⏱️ 지금 움직임(24시간 거래)', L.map((x) => mkRow(x)).join('')); }
   if (opt.groups.includes('us')) { const L = pick(['nasdaq', 'sp500', 'dow', 'vix']); all.push(...L); if (L.length) html += sec('🇺🇸 미국 증시(직전 정규장)', L.map((x) => mkRow(x)).join('')); }
-  if (opt.groups.includes('fx')) { const L = pick(['us10y', 'dxy', 'usdkrw', 'wti', 'gold']); all.push(...L); if (L.length) html += sec('💵 금리·달러·원자재', L.map((x) => mkRow(x, x.key === 'us10y' ? x.price.toFixed(3) + '%' : x.key === 'usdkrw' ? x.price.toLocaleString('ko-KR') + '원' : x.key === 'wti' || x.key === 'gold' ? '$' + x.price.toLocaleString('en-US') : null)).join('')); }
-  if (opt.groups.includes('kr')) { const L = pick(['kospi', 'kosdaq']); all.push(...L); const f = M && M.kospiFlow;
+  if (opt.groups.includes('fx')) { const L = pick(['us10y', 'dxy', 'usdkrw', 'wti', 'gold']); all.push(...L); if (L.length) html += sec('💵 금리·달러·원자재', L.map((x) => mkRow(x, !Number.isFinite(x.price) ? null : x.key === 'us10y' ? x.price.toFixed(3) + '%' : x.key === 'usdkrw' ? x.price.toLocaleString('ko-KR') + '원' : x.key === 'wti' || x.key === 'gold' ? '$' + x.price.toLocaleString('en-US') : null)).join('')); }
+  if (opt.groups.includes('kr')) { const L = pick(['kospi', 'kosdaq']); all.push(...L); let f = M && M.kospiFlow; if (f && !(f.day && [f.foreign, f.inst, f.indiv].every(Number.isFinite))) f = null;
     if (L.length || f) html += sec('🇰🇷 한국 증시', L.map((x) => mkRow(x)).join('') + (f ? `<div style="font-size:13px;padding:4px 0">${f.foreign > 0 ? '🟢' : '🟠'} 코스피 외국인 <b class="${f.foreign > 0 ? 'up' : 'down'}">${f.foreign > 0 ? '+' : ''}${f.foreign.toLocaleString('ko-KR')}억</b> · 기관 ${f.inst > 0 ? '+' : ''}${f.inst.toLocaleString('ko-KR')}억 · 개인 ${f.indiv > 0 ? '+' : ''}${f.indiv.toLocaleString('ko-KR')}억 <span class="muted">(${f.day.slice(4, 6)}/${f.day.slice(6, 8)})</span><div class="muted" style="font-size:11px">${f.foreign > 0 ? '외국인이 사는 날은 지수에 우호적인 편' : '외국인이 파는 날은 지수에 부담인 편'}</div></div>` : '')); }
   if (CGd) { const x = { key: 'coin', name: '코인 전체 시가총액', price: CGd.cap, chg: CGd.chg }; all.push(x); html += sec('🪙 코인 시장(CoinGecko)', mkRow(x, (CGd.cap / 1e12).toFixed(2) + '조 달러') + `<div class="muted" style="font-size:12px;padding:3px 0">비트코인 점유율 ${CGd.btc.toFixed(1)}% · 이더리움 ${CGd.eth.toFixed(1)}% — 비트코인 점유율이 오르면 알트코인이 약한 편</div>`); }
   const mood = mkMood(all);

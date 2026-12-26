@@ -19,18 +19,22 @@
   }
 
   async function doUpdate(prefix, box) {
-    box.innerHTML = '⏳ 업데이트 중… 잠시 뒤 앱이 다시 열립니다';
+    box.textContent = '⏳ 업데이트 중… 잠시 뒤 앱이 다시 열립니다';
+    let reg = null;
     try {
-      const reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration());
+      reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration());
       if (reg) {
         await reg.update();
         const nw = reg.installing || reg.waiting;
-        if (nw) { // 새 화면 파일이 준비될 때까지 최대 5초
-          await Promise.race([new Promise((res) => { nw.addEventListener('statechange', () => { if (nw.state === 'activated') res(); }); if (nw.state === 'activated') res(); }), wait(5000)]);
+        if (nw) { // 새 화면 파일을 다 받을 때까지 기다린다. 다 받기 전에 저장본을 지우면 인터넷이 끊겼을 때 앱이 안 열린다
+          let ok = nw.state === 'activated';
+          await Promise.race([new Promise((res) => { nw.addEventListener('statechange', () => { if (nw.state === 'activated') ok = true; if (ok || nw.state === 'redundant') res(); }); if (ok || nw.state === 'redundant') res(); }), wait(40000)]);
+          if (!ok) { box.textContent = '⚠️ 인터넷이 느려서 아직 다 받지 못했습니다. 잠시 뒤 다시 눌러 주세요. 지금 버전은 그대로 쓸 수 있습니다.'; return; }
         }
       }
-    } catch (e) { /* 서비스 워커가 없어도 아래 캐시 정리·새로고침으로 충분 */ }
-    try { if (window.caches && prefix) { const ks = await caches.keys(); await Promise.all(ks.filter((k) => k.indexOf(prefix) === 0).map((k) => caches.delete(k))); } } catch (e) { /* 무시 */ }
+    } catch (e) { box.textContent = '⚠️ 새 버전을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.'; return; }
+    // 옛 저장본은 새 버전이 켜지면서 스스로 지운다. 저장 기능이 없는 기기만 여기서 지운다
+    if (!reg) { try { if (window.caches && prefix) { const ks = await caches.keys(); await Promise.all(ks.filter((k) => k.indexOf(prefix) === 0).map((k) => caches.delete(k))); } } catch (e) { /* 무시 */ } }
     location.reload();
   }
 
